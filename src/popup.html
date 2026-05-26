@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>CodeTantra PDF</title>
+    <style>
+      :root {
+        color: #111827;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      body {
+        margin: 0;
+        width: 300px;
+      }
+
+      main {
+        padding: 14px;
+      }
+
+      h1 {
+        font-size: 15px;
+        line-height: 1.25;
+        margin: 0 0 10px;
+      }
+
+      .actions {
+        display: grid;
+        gap: 8px;
+      }
+
+      button {
+        background: #14532d;
+        border: 0;
+        border-radius: 6px;
+        color: #ffffff;
+        cursor: pointer;
+        font-size: 14px;
+        font-weight: 700;
+        min-height: 38px;
+        padding: 9px 12px;
+        width: 100%;
+      }
+
+      button[data-mode="annotated"] {
+        background: #1d4ed8;
+      }
+
+      button:disabled {
+        cursor: wait;
+        opacity: 0.72;
+      }
+
+      p {
+        color: #4b5563;
+        font-size: 12px;
+        line-height: 1.4;
+        margin: 10px 0 0;
+      }
+
+      #status {
+        overflow-wrap: anywhere;
+      }
+
+      #status.ok {
+        color: #166534;
+      }
+
+      #status.warn {
+        color: #92400e;
+      }
+
+      #status.error {
+        color: #b91c1c;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>CodeTantra Answer PDF</h1>
+      <div class="actions">
+        <button type="button" data-mode="original">Download Original PDF</button>
+        <button type="button" data-mode="annotated">Download Annotated PDF</button>
+      </div>
+      <p id="status">Open a CodeTantra result page and wait for the Answer Script viewer to load.</p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

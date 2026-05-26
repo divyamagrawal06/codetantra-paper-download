@@ -1,0 +1,9 @@
+{
+  "name": "codetantra-answer-pdf-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chrome extension that downloads the visible CodeTantra answer script PDF.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
