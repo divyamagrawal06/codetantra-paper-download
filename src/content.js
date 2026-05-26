@@ -79,6 +79,43 @@
     });
   }
 
+  function getQuestionGroups() {
+    return Array.from(document.querySelectorAll('.viewAnswerBtn')).map((button) => {
+      const target = button.dataset.target ? document.querySelector(button.dataset.target) : null;
+
+      return {
+        qno: button.dataset.qno || '',
+        images: target
+          ? Array.from(target.querySelectorAll('img')).map((image) => ({
+              src: image.currentSrc || image.src,
+              width: image.naturalWidth || image.width,
+              height: image.naturalHeight || image.height,
+            }))
+          : [],
+      };
+    });
+  }
+
+  function getQuestionPaperState() {
+    const images = core.collectQuestionImages(getQuestionGroups());
+
+    if (images.length === 0) {
+      return {
+        ok: false,
+        message: 'No question images were found on this result page.',
+      };
+    }
+
+    return {
+      ok: true,
+      images,
+      filename: core.buildQuestionPaperFilename({
+        pageUrl: location.href,
+        title: getResultTitle(),
+      }),
+    };
+  }
+
   function setStatus(root, message, tone) {
     const status = root.querySelector('[data-ct-pdf-status]');
     status.textContent = message;
@@ -92,6 +129,27 @@
           type: 'CT_DOWNLOAD_PDF',
           url: state.url,
           filename: state.filename,
+        },
+        (response) => {
+          const error = chrome.runtime.lastError;
+
+          if (error) {
+            resolve({ ok: false, error: error.message });
+            return;
+          }
+
+          resolve(response || { ok: false, error: 'No response from extension background.' });
+        }
+      );
+    });
+  }
+
+  function fetchImageDataUrl(src) {
+    return new Promise((resolve) => {
+      chrome.runtime.sendMessage(
+        {
+          type: 'CT_FETCH_IMAGE_DATA_URL',
+          url: src,
         },
         (response) => {
           const error = chrome.runtime.lastError;
@@ -199,6 +257,57 @@
     window.setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
 
+  function dataUrlToBytes(dataUrl) {
+    const commaIndex = dataUrl.indexOf(',');
+    const binary = atob(dataUrl.slice(commaIndex + 1));
+    const bytes = new Uint8Array(binary.length);
+
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+
+    return bytes;
+  }
+
+  function loadImage(dataUrl) {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Could not render a question image.'));
+      image.src = dataUrl;
+    });
+  }
+
+  async function renderQuestionImage(imageInfo) {
+    const response = await fetchImageDataUrl(imageInfo.src);
+
+    if (!response.ok) {
+      throw new Error(response.error || 'Could not fetch a question image.');
+    }
+
+    const image = await loadImage(response.dataUrl);
+    const canvas = document.createElement('canvas');
+    const width = image.naturalWidth || imageInfo.width || image.width;
+    const height = image.naturalHeight || imageInfo.height || image.height;
+    const context = canvas.getContext('2d', { alpha: false });
+
+    canvas.width = width;
+    canvas.height = height;
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, width, height);
+    context.drawImage(image, 0, 0, width, height);
+
+    const jpegBytes = dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.9));
+    canvas.width = 0;
+    canvas.height = 0;
+
+    return {
+      bytes: jpegBytes,
+      width,
+      height,
+    };
+  }
+
   function setBusy(root, isBusy) {
     root.querySelectorAll('button').forEach((button) => {
       button.disabled = isBusy;
@@ -263,8 +372,51 @@
     }
   }
 
+  async function downloadQuestionPaper(root) {
+    const state = getQuestionPaperState();
+
+    if (!state.ok) {
+      setStatus(root, state.message, 'warn');
+      return state;
+    }
+
+    setBusy(root, true);
+    statusHoldUntil = Date.now() + 120000;
+
+    try {
+      const pages = [];
+
+      for (let index = 0; index < state.images.length; index += 1) {
+        setStatus(root, `Rendering question image ${index + 1} / ${state.images.length}...`, 'idle');
+        pages.push(await renderQuestionImage(state.images[index]));
+      }
+
+      setStatus(root, 'Building question paper PDF...', 'idle');
+      const bytes = core.createPdfFromJpegs(pages);
+      downloadBytes(bytes, state.filename);
+      statusHoldUntil = Date.now() + 8000;
+      setStatus(root, `Saved question paper as ${state.filename}`, 'ok');
+      return { ok: true, filename: state.filename };
+    } catch (error) {
+      const message = error && error.message ? error.message : String(error);
+      statusHoldUntil = Date.now() + 8000;
+      setStatus(root, message, 'error');
+      return { ok: false, message };
+    } finally {
+      setBusy(root, false);
+    }
+  }
+
   function downloadRequestedPdf(root, kind) {
-    return kind === 'annotated' ? downloadAnnotatedPdf(root) : downloadSourcePdf(root);
+    if (kind === 'annotated') {
+      return downloadAnnotatedPdf(root);
+    }
+
+    if (kind === 'question') {
+      return downloadQuestionPaper(root);
+    }
+
+    return downloadSourcePdf(root);
   }
 
   function refreshReadyState(root) {
@@ -274,16 +426,20 @@
 
     const originalButton = root.querySelector('[data-ct-pdf-mode="original"]');
     const annotatedButton = root.querySelector('[data-ct-pdf-mode="annotated"]');
+    const questionButton = root.querySelector('[data-ct-pdf-mode="question"]');
     const originalState = getDownloadState('original');
     const annotatedState = getDownloadState('annotated');
+    const questionState = getQuestionPaperState();
 
     originalButton.disabled = !originalState.ok;
     annotatedButton.disabled = !annotatedState.ok;
+    questionButton.disabled = !questionState.ok;
+    questionButton.title = questionState.ok ? questionState.filename : questionState.message;
 
-    if (originalState.ok && annotatedState.ok) {
+    if (originalState.ok && annotatedState.ok && questionState.ok) {
       originalButton.title = originalState.filename;
       annotatedButton.title = annotatedState.filename;
-      setStatus(root, 'Original and annotated PDFs are ready.', 'ok');
+      setStatus(root, `Original, annotated, and question paper PDFs are ready. ${questionState.images.length} question images found.`, 'ok');
       return;
     }
 
@@ -388,6 +544,7 @@
         <div class="ct-pdf-actions">
           <button type="button" data-ct-pdf-mode="original">Download Original PDF</button>
           <button type="button" data-ct-pdf-mode="annotated">Download Annotated PDF</button>
+          <button type="button" data-ct-pdf-mode="question">Download Question Paper</button>
         </div>
         <div data-ct-pdf-status data-tone="idle">Looking for the loaded answer PDF...</div>
       </div>

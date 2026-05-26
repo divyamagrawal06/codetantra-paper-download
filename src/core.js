@@ -86,6 +86,67 @@
     return `${basename || 'CodeTantra-answer-sheet'}.pdf`;
   }
 
+  function extractSubjectCode(value) {
+    const title = cleanResultTitle(value);
+    const match = title
+      .split(/[_\s-]+/)
+      .map((part) => part.trim())
+      .find((part) => /^[A-Z]{2,}\d{2,4}[A-Z]?$/.test(part));
+
+    return match || '';
+  }
+
+  function isLikelyQuestionImage(url) {
+    if (!/\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(url)) {
+      return false;
+    }
+
+    try {
+      const parsed = new URL(url);
+      const host = parsed.hostname.toLowerCase();
+
+      return host === 'ct-public-bucket.s3.ap-south-1.amazonaws.com' && parsed.pathname.startsWith('/q/');
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function collectQuestionImages(questionGroups) {
+    const seen = new Set();
+    const images = [];
+
+    for (const group of questionGroups || []) {
+      for (const image of group.images || []) {
+        const src = image && image.src ? image.src : '';
+
+        if (!isLikelyQuestionImage(src) || seen.has(src)) {
+          continue;
+        }
+
+        seen.add(src);
+        images.push({
+          src,
+          width: Number(image.width || image.naturalWidth || 0),
+          height: Number(image.height || image.naturalHeight || 0),
+          qno: group.qno || '',
+        });
+      }
+    }
+
+    return images;
+  }
+
+  function buildQuestionPaperFilename(meta) {
+    const testId = sanitizePart(extractTestId((meta && meta.pageUrl) || ''));
+    const subject = sanitizePart(extractSubjectCode((meta && meta.title) || ''));
+    const fallbackTitle = sanitizePart(cleanResultTitle((meta && meta.title) || 'CodeTantra'));
+    const paperName = subject || fallbackTitle;
+    const parts = ['CodeTantra', testId, paperName, 'Question-Paper'].filter(Boolean);
+    const basename = parts.join('-').slice(0, 180).replace(/-+$/g, '');
+
+    return `${basename || 'CodeTantra-Question-Paper'}.pdf`;
+  }
+
   function extractTestId(url) {
     try {
       return new URL(url).searchParams.get('tsi') || '';
@@ -225,9 +286,13 @@
     findPdfCandidates,
     selectPdfUrl,
     buildDownloadFilename,
+    buildQuestionPaperFilename,
     buildDownloadState,
+    collectQuestionImages,
     createPdfFromJpegs,
     extractTestId,
+    extractSubjectCode,
+    isLikelyQuestionImage,
     isLikelyCodeTantraPdf,
     cleanResultTitle,
     sanitizePart,

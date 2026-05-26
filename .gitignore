@@ -1,5 +1,6 @@
 .playwright-cli/
 node_modules/
+scripts/
 *.log
 *.tmp
 dist/
