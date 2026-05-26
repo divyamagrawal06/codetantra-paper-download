@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "CodeTantra Answer PDF Downloader",
   "version": "1.0.0",
+  "author": "Divyam Agrawal",
   "description": "Downloads the answer script PDF already loaded in CodeTantra result pages.",
   "permissions": ["activeTab", "downloads"],
   "host_permissions": [

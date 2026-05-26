@@ -2,6 +2,8 @@
 
 Chrome/Edge extension for downloading the answer script PDF that CodeTantra already loads in a result page.
 
+Author: Divyam Agrawal
+
 ## Install
 
 1. Open `chrome://extensions`.
@@ -24,3 +26,13 @@ Original PDFs are saved under `Downloads/CodeTantra/`. Annotated PDFs are genera
 - It does not bypass CodeTantra access checks. Original export downloads the signed PDF URL that the logged-in result page has already loaded.
 - Annotated export is image-based because CodeTantra stores evaluator marks as a canvas annotation layer, not as a separate PDF file.
 - Signed PDF URLs expire, so refresh the result page if the download fails after the page has been open for a while.
+
+## Release Build
+
+Run:
+
+```powershell
+npm run dist
+```
+
+The release ZIP is written to `dist/`, which is intentionally gitignored.
