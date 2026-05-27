@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CodeTantra Answer PDF Downloader",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Divyam Agrawal",
   "description": "Downloads the answer script PDF already loaded in CodeTantra result pages.",
   "permissions": ["activeTab", "downloads"],
@@ -28,6 +28,12 @@
       "matches": ["https://*.codetantra.com/secure/tests/mr.jsp*"],
       "js": ["src/core.js", "src/content.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.codetantra.com/secure/tests/mr.jsp*"],
+      "js": ["src/core.js", "src/page-exporter.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
     }
   ]
 }

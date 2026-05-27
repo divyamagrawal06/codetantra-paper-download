@@ -165,32 +165,48 @@
     });
   }
 
-  function injectExternalScript(src) {
-    return new Promise((resolve, reject) => {
-      const existing = document.querySelector(`script[data-ct-pdf-src="${CSS.escape(src)}"]`);
-
-      if (existing) {
-        resolve();
-        return;
-      }
-
-      const script = document.createElement('script');
-      script.src = src;
-      script.dataset.ctPdfSrc = src;
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error(`Could not inject ${src}`));
-      (document.head || document.documentElement).appendChild(script);
-    });
-  }
-
   function ensurePageExporter() {
     if (pageExporterPromise) {
       return pageExporterPromise;
     }
 
-    pageExporterPromise = injectExternalScript(chrome.runtime.getURL('src/core.js')).then(() =>
-      injectExternalScript(chrome.runtime.getURL('src/page-exporter.js'))
-    );
+    pageExporterPromise = new Promise((resolve, reject) => {
+      let settled = false;
+
+      function finish() {
+        if (settled) {
+          return;
+        }
+
+        settled = true;
+        window.clearTimeout(timeout);
+        window.removeEventListener('message', onMessage);
+        resolve();
+      }
+
+      function onMessage(event) {
+        const message = event.data;
+
+        if (event.source !== window || !message || message.source !== PAGE_MESSAGE_OUT || message.type !== 'READY') {
+          return;
+        }
+
+        finish();
+      }
+
+      window.addEventListener('message', onMessage);
+      window.postMessage({ source: PAGE_MESSAGE_IN, type: 'PING' }, '*');
+
+      const timeout = window.setTimeout(() => {
+        if (settled) {
+          return;
+        }
+
+        settled = true;
+        window.removeEventListener('message', onMessage);
+        reject(new Error('Annotated export helper did not load. Reload the result page and try again.'));
+      }, 15000);
+    });
 
     return pageExporterPromise;
   }
@@ -408,6 +424,8 @@
   }
 
   function downloadRequestedPdf(root, kind) {
+    setPanelCollapsed(root, false);
+
     if (kind === 'annotated') {
       return downloadAnnotatedPdf(root);
     }
@@ -455,6 +473,120 @@
     setStatus(root, originalState.message, 'warn');
   }
 
+  function getFabAnchor(root) {
+    const fab = root.querySelector('[data-ct-pdf-toggle]');
+    const rect = fab.getBoundingClientRect();
+
+    return {
+      right: rect.right,
+      top: rect.top,
+    };
+  }
+
+  function applyFabAnchor(root, anchor) {
+    root.style.left = `${anchor.right - root.offsetWidth}px`;
+    root.style.top = `${anchor.top}px`;
+    root.style.right = 'auto';
+    root.style.bottom = 'auto';
+  }
+
+  function preserveFabAnchor(root, update) {
+    const anchor = getFabAnchor(root);
+    update();
+    window.requestAnimationFrame(() => {
+      applyFabAnchor(root, anchor);
+      clampRootPosition(root);
+    });
+  }
+
+  function clampRootPosition(root) {
+    const rect = root.getBoundingClientRect();
+    const margin = 8;
+    const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxTop = Math.max(margin, window.innerHeight - rect.height - margin);
+    const left = Math.min(maxLeft, Math.max(margin, rect.left));
+    const top = Math.min(maxTop, Math.max(margin, rect.top));
+
+    root.style.left = `${left}px`;
+    root.style.top = `${top}px`;
+    root.style.right = 'auto';
+    root.style.bottom = 'auto';
+  }
+
+  function attachFabInteractions(root, handle) {
+    const dragThreshold = 6;
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let startLeft = 0;
+    let startTop = 0;
+
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+
+      const rect = root.getBoundingClientRect();
+      dragging = true;
+      moved = false;
+      startX = event.clientX;
+      startY = event.clientY;
+      startLeft = rect.left;
+      startTop = rect.top;
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add('is-dragging');
+    });
+
+    handle.addEventListener('pointermove', (event) => {
+      if (!dragging) {
+        return;
+      }
+
+      const deltaX = event.clientX - startX;
+      const deltaY = event.clientY - startY;
+
+      if (!moved && Math.hypot(deltaX, deltaY) < dragThreshold) {
+        return;
+      }
+
+      if (!moved) {
+        moved = true;
+        root.style.left = `${startLeft}px`;
+        root.style.top = `${startTop}px`;
+        root.style.right = 'auto';
+        root.style.bottom = 'auto';
+      }
+
+      root.style.left = `${startLeft + deltaX}px`;
+      root.style.top = `${startTop + deltaY}px`;
+      clampRootPosition(root);
+    });
+
+    const finishDrag = (event) => {
+      if (!dragging) {
+        return;
+      }
+
+      dragging = false;
+      handle.classList.remove('is-dragging');
+
+      if (handle.hasPointerCapture(event.pointerId)) {
+        handle.releasePointerCapture(event.pointerId);
+      }
+
+      if (moved) {
+        clampRootPosition(root);
+        return;
+      }
+
+      setPanelCollapsed(root, root.dataset.ctPdfCollapsed !== 'true');
+    };
+
+    handle.addEventListener('pointerup', finishDrag);
+    handle.addEventListener('pointercancel', finishDrag);
+  }
+
   function injectStyles() {
     if (document.getElementById(STYLE_ID)) {
       return;
@@ -466,22 +598,67 @@
       #${ROOT_ID} {
         position: fixed;
         right: 18px;
-        bottom: 18px;
+        top: 18px;
         z-index: 2147483647;
-        width: min(360px, calc(100vw - 36px));
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 10px;
+        width: max-content;
+        max-width: min(360px, calc(100vw - 36px));
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        touch-action: none;
+        user-select: none;
       }
 
-      #${ROOT_ID} .ct-pdf-card {
-        background: #ffffff;
-        border: 1px solid rgba(15, 23, 42, 0.14);
-        border-radius: 8px;
-        box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+      #${ROOT_ID} .ct-pdf-fab {
+        align-items: center;
+        background: rgba(28, 28, 30, 0.92);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 999px;
+        box-shadow: 0 10px 28px rgba(15, 23, 42, 0.28);
+        color: #ffffff;
+        cursor: grab;
+        display: flex;
+        flex-shrink: 0;
+        font-size: 12px;
+        font-weight: 800;
+        height: 56px;
+        justify-content: center;
+        letter-spacing: 0.04em;
+        line-height: 1;
+        padding: 0;
+        width: 56px;
+      }
+
+      #${ROOT_ID} .ct-pdf-fab.is-dragging,
+      #${ROOT_ID} .ct-pdf-fab:active {
+        cursor: grabbing;
+      }
+
+      #${ROOT_ID}[data-ct-pdf-collapsed="false"] .ct-pdf-fab {
+        box-shadow:
+          0 0 0 3px rgba(255, 255, 255, 0.95),
+          0 10px 28px rgba(15, 23, 42, 0.28);
+      }
+
+      #${ROOT_ID} .ct-pdf-menu {
+        background: rgba(255, 255, 255, 0.98);
+        border: 1px solid rgba(15, 23, 42, 0.12);
+        border-radius: 14px;
+        box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
         color: #0f172a;
+        display: none;
         padding: 12px;
+        width: min(320px, calc(100vw - 36px));
       }
 
-      #${ROOT_ID} button {
+      #${ROOT_ID}[data-ct-pdf-collapsed="false"] .ct-pdf-menu {
+        display: block;
+      }
+
+      #${ROOT_ID} button[data-ct-pdf-mode] {
         align-items: center;
         background: #14532d;
         border: 0;
@@ -508,7 +685,11 @@
         background: #1d4ed8;
       }
 
-      #${ROOT_ID} button:disabled {
+      #${ROOT_ID} button[data-ct-pdf-mode="question"] {
+        background: #7c2d12;
+      }
+
+      #${ROOT_ID} button[data-ct-pdf-mode]:disabled {
         cursor: wait;
         opacity: 0.72;
       }
@@ -536,11 +717,25 @@
     document.documentElement.appendChild(style);
   }
 
+  function setPanelCollapsed(root, isCollapsed) {
+    preserveFabAnchor(root, () => {
+      root.dataset.ctPdfCollapsed = isCollapsed ? 'true' : 'false';
+
+      const fab = root.querySelector('[data-ct-pdf-toggle]');
+
+      if (fab) {
+        fab.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+      }
+    });
+  }
+
   function createButton() {
     const root = document.createElement('div');
     root.id = ROOT_ID;
+    root.dataset.ctPdfCollapsed = 'true';
     root.innerHTML = `
-      <div class="ct-pdf-card">
+      <button type="button" class="ct-pdf-fab" data-ct-pdf-toggle aria-expanded="false" aria-label="PDF downloads">PDF</button>
+      <div class="ct-pdf-menu">
         <div class="ct-pdf-actions">
           <button type="button" data-ct-pdf-mode="original">Download Original PDF</button>
           <button type="button" data-ct-pdf-mode="annotated">Download Annotated PDF</button>
@@ -550,6 +745,9 @@
       </div>
     `;
 
+    const fab = root.querySelector('[data-ct-pdf-toggle]');
+    attachFabInteractions(root, fab);
+
     root.querySelectorAll('[data-ct-pdf-mode]').forEach((button) => {
       button.addEventListener('click', () => {
         downloadRequestedPdf(root, button.dataset.ctPdfMode);
@@ -557,6 +755,7 @@
     });
 
     document.documentElement.appendChild(root);
+    window.addEventListener('resize', () => clampRootPosition(root), { passive: true });
     refreshReadyState(root);
     statusTimer = window.setInterval(() => refreshReadyState(root), 1500);
     return root;

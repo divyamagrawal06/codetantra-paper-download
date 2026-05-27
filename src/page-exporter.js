@@ -196,6 +196,11 @@
       return;
     }
 
+    if (message.type === 'PING') {
+      post(null, { type: 'READY' });
+      return;
+    }
+
     if (message.type === 'RENDER_ANNOTATED') {
       renderAnnotatedPdf(message.requestId, message.evalId, message.maxPages).catch((error) => {
         post(message.requestId, {

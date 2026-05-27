@@ -3,7 +3,7 @@
 ## Download
 
 1. Open the latest GitHub release.
-2. Download `codetantra-answer-pdf-extension-v1.1.0.zip`.
+2. Download `codetantra-answer-pdf-extension-v1.2.0.zip`.
 3. Extract the ZIP to a folder on your computer.
 
 ## Install
