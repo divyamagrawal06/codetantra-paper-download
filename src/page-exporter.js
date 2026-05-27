@@ -143,13 +143,8 @@
   }
 
   async function renderAnnotatedPdf(requestId, evalId, maxPages) {
-    const core = window.CodeTantraPdfCore;
     const pdfDoc = getPdfDoc();
     const annotationData = getAnnotationData(evalId);
-
-    if (!core || !core.createPdfFromJpegs) {
-      throw new Error('PDF export core was not loaded.');
-    }
 
     if (!pdfDoc || !pdfDoc.numPages) {
       throw new Error('Answer PDF document is not ready yet. Wait for the viewer to load, then try again.');
@@ -174,19 +169,13 @@
     }
 
     post(requestId, {
-      type: 'PROGRESS',
-      message: 'Building annotated PDF...',
+      type: 'COMPLETE',
+      pages: pages.map(({ bytes, width, height }) => ({
+        bytes,
+        width,
+        height,
+      })),
     });
-
-    const pdfBytes = core.createPdfFromJpegs(pages);
-    post(
-      requestId,
-      {
-        type: 'COMPLETE',
-        pdfBuffer: pdfBytes.buffer,
-      },
-      [pdfBytes.buffer]
-    );
   }
 
   window.addEventListener('message', (event) => {

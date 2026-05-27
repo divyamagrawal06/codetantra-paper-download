@@ -241,7 +241,26 @@
         }
 
         if (message.type === 'COMPLETE') {
-          resolve(new Uint8Array(message.pdfBuffer));
+          if (message.pages && message.pages.length) {
+            onProgress('Building annotated PDF...');
+            resolve(
+              core.createPdfFromJpegs(
+                message.pages.map((page) => ({
+                  bytes: page.bytes,
+                  width: page.width,
+                  height: page.height,
+                }))
+              )
+            );
+            return;
+          }
+
+          if (message.pdfBuffer) {
+            resolve(new Uint8Array(message.pdfBuffer));
+            return;
+          }
+
+          reject(new Error('Annotated export returned no PDF data.'));
         }
       }
 
