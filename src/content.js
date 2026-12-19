@@ -96,23 +96,85 @@
     });
   }
 
+  function getQuestionHeaderLabel(button) {
+    const header = button.closest('.card-header');
+    const firstColumn = header ? header.querySelector('.row > div') : null;
+
+    return firstColumn ? firstColumn.textContent.replace(/\s+/g, ' ').trim() : '';
+  }
+
+  function hasReadableText(questionText) {
+    return Boolean(
+      questionText &&
+        (questionText.textContent.replace(/[\s\u200b\ufeff]+/g, '').length > 0 || questionText.querySelector('math, table'))
+    );
+  }
+
+  function hasQuestionContent(questionText) {
+    return Boolean(
+      questionText &&
+        (questionText.textContent.replace(/[\s​﻿]+/g, '').length > 0 ||
+          questionText.querySelector('img, math, table, svg'))
+    );
+  }
+
+  // Text-based questions: each question body holds its own `.questionText`; sub-parts
+  // are nested cards, so only the direct child is taken to avoid duplicating them.
+  function getTextQuestions() {
+    const seen = new Set();
+
+    return Array.from(document.querySelectorAll('.viewAnswerBtn'))
+      .map((button) => {
+        const target = button.dataset.target ? document.querySelector(button.dataset.target) : null;
+        const questionText = target ? target.querySelector(':scope > .card-body > .questionText') : null;
+
+        if (!questionText || seen.has(questionText) || !hasQuestionContent(questionText)) {
+          return null;
+        }
+
+        seen.add(questionText);
+        return {
+          label: getQuestionHeaderLabel(button) || button.dataset.qno || '',
+          isGroup: Boolean(button.dataset.choicesorparts),
+          node: questionText,
+        };
+      })
+      .filter(Boolean);
+  }
+
   function getQuestionPaperState() {
+    const filename = core.buildQuestionPaperFilename({
+      pageUrl: location.href,
+      title: getResultTitle(),
+    });
+    const questions = getTextQuestions();
+
+    // Papers made only of question images keep the original one-image-per-page export.
+    if (questions.some((question) => hasReadableText(question.node))) {
+      return {
+        ok: true,
+        mode: 'text',
+        questions,
+        filename,
+        summary: `${questions.length} questions found`,
+      };
+    }
+
     const images = core.collectQuestionImages(getQuestionGroups());
 
     if (images.length === 0) {
       return {
         ok: false,
-        message: 'No question images were found on this result page.',
+        message: 'No question text or images were found on this result page.',
       };
     }
 
     return {
       ok: true,
+      mode: 'images',
       images,
-      filename: core.buildQuestionPaperFilename({
-        pageUrl: location.href,
-        title: getResultTitle(),
-      }),
+      filename,
+      summary: `${images.length} question images found`,
     };
   }
 
@@ -343,6 +405,263 @@
     };
   }
 
+  const TEXT_PAGE = {
+    widthPx: 794,
+    heightPx: 1123,
+    marginPx: 48,
+    footerPx: 28,
+    scale: 2,
+    widthPt: 595.28,
+    heightPt: 841.89,
+  };
+
+  const TEXT_PAPER_CSS = `
+    .ctq-root, .ctq-root * { box-sizing: border-box; }
+    .ctq-root {
+      background: #ffffff;
+      color: #111111;
+      font-family: "Segoe UI", Arial, Helvetica, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      margin: 0;
+      overflow-wrap: anywhere;
+      padding: 0 0 14px;
+      width: ${TEXT_PAGE.widthPx - TEXT_PAGE.marginPx * 2}px;
+    }
+    .ctq-title { border-bottom: 2px solid #111111; font-size: 17px; font-weight: 700; padding-bottom: 8px; }
+    .ctq-subtitle { color: #444444; font-size: 12px; font-weight: 400; margin-top: 2px; }
+    .ctq-question { display: flex; gap: 10px; }
+    .ctq-label { flex: 0 0 auto; font-weight: 700; min-width: 34px; }
+    .ctq-body { flex: 1 1 auto; min-width: 0; }
+    .ctq-body p { margin: 0 0 6px; }
+    .ctq-body p:last-child { margin-bottom: 0; }
+    .ctq-body ol, .ctq-body ul { margin: 4px 0 6px; padding-left: 26px; }
+    .ctq-body li[data-list="bullet"] { list-style-type: disc; }
+    .ctq-body table { border-collapse: collapse; margin: 6px 0; max-width: 100%; }
+    .ctq-body td, .ctq-body th { border: 1px solid #555555; padding: 4px 6px; vertical-align: top; }
+    .ctq-body img { display: inline-block; height: auto; max-height: 480px; max-width: 100%; object-fit: contain; }
+    .ctq-body code, .ctq-body pre, .ctq-body .ql-syntax, .ctq-body .ql-font-monospace {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 13px;
+    }
+    .ctq-body pre, .ctq-body .ql-syntax { background: #f4f4f4; padding: 6px 8px; white-space: pre-wrap; }
+    .ctq-body .ql-align-center { text-align: center; }
+    .ctq-body .ql-align-right { text-align: right; }
+    .ctq-body .ql-align-justify { text-align: justify; }
+    .ctq-body .ql-indent-1 { padding-left: 3em; }
+    .ctq-body .ql-indent-2 { padding-left: 6em; }
+    .ctq-body .ql-indent-3 { padding-left: 9em; }
+    .ctq-body .ql-indent-4 { padding-left: 12em; }
+    .ctq-body .ql-size-small { font-size: 0.85em; }
+    .ctq-body .ql-size-large { font-size: 1.3em; }
+    .ctq-body .ql-size-huge { font-size: 1.8em; }
+    .ctq-missing-image { border: 1px dashed #999999; color: #666666; display: inline-block; font-size: 12px; padding: 4px 8px; }
+  `;
+
+  function createPaperBlock(className) {
+    const block = document.createElement('div');
+    block.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+    block.className = `ctq-root ${className}`;
+    const style = document.createElement('style');
+    style.textContent = TEXT_PAPER_CSS;
+    block.appendChild(style);
+    return block;
+  }
+
+  function createTitleBlock() {
+    const block = createPaperBlock('ctq-title-block');
+    const title = document.createElement('div');
+    const subtitle = document.createElement('div');
+    const subject = core.extractSubjectCode(getResultTitle());
+
+    block.style.paddingBottom = '18px';
+    title.className = 'ctq-title';
+    title.textContent = core.cleanResultTitle(getResultTitle()) || 'Question Paper';
+    subtitle.className = 'ctq-subtitle';
+    subtitle.textContent = subject ? `${subject} - Question Paper` : 'Question Paper';
+    title.appendChild(subtitle);
+    block.appendChild(title);
+    return block;
+  }
+
+  function createQuestionBlock(question) {
+    const block = createPaperBlock('ctq-question-block');
+    const row = document.createElement('div');
+    const label = document.createElement('div');
+    const body = document.createElement('div');
+
+    row.className = 'ctq-question';
+    row.style.paddingLeft = `${core.getLabelDepth(question.label) * 28}px`;
+    label.className = 'ctq-label';
+    label.textContent = question.label ? `${question.label}.` : '';
+    body.className = 'ctq-body ql-editor';
+    body.innerHTML = question.node.innerHTML;
+    body.querySelectorAll('script, style, link, iframe, object, embed, input, textarea, button, select').forEach((node) => node.remove());
+    body.querySelectorAll('[contenteditable]').forEach((node) => node.removeAttribute('contenteditable'));
+    row.append(label, body);
+    block.appendChild(row);
+    return block;
+  }
+
+  function replaceWithMissingImage(image) {
+    const placeholder = document.createElement('span');
+    placeholder.className = 'ctq-missing-image';
+    placeholder.textContent = '[image could not be loaded]';
+    image.replaceWith(placeholder);
+  }
+
+  // An SVG drawn onto a canvas cannot load external images, so every image is
+  // fetched through the extension background and inlined as a data URL first.
+  async function inlineBlockImages(block) {
+    let failed = 0;
+
+    for (const image of Array.from(block.querySelectorAll('img'))) {
+      const rawSrc = image.getAttribute('src') || '';
+      image.removeAttribute('srcset');
+
+      if (rawSrc.startsWith('data:image/')) {
+        continue;
+      }
+
+      let absolute = '';
+      try {
+        absolute = new URL(rawSrc, location.href).href;
+      } catch (_error) {
+        absolute = '';
+      }
+
+      const response = absolute ? await fetchImageDataUrl(absolute) : { ok: false };
+
+      if (!response.ok) {
+        failed += 1;
+        replaceWithMissingImage(image);
+        continue;
+      }
+
+      image.setAttribute('src', response.dataUrl);
+
+      try {
+        await image.decode();
+      } catch (_error) {
+        failed += 1;
+        replaceWithMissingImage(image);
+      }
+    }
+
+    return failed;
+  }
+
+  function createStagingHost() {
+    const host = document.createElement('div');
+    host.style.cssText = 'all: initial; display: block; position: fixed; left: -20000px; top: 0; width: 0; height: 0; overflow: hidden; pointer-events: none;';
+    document.documentElement.appendChild(host);
+    return { host, shadow: host.attachShadow({ mode: 'open' }) };
+  }
+
+  async function renderBlockToCanvas(block, height) {
+    const width = TEXT_PAGE.widthPx - TEXT_PAGE.marginPx * 2;
+    const scale = TEXT_PAGE.scale;
+    const markup = new XMLSerializer().serializeToString(block);
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width * scale}" height="${height * scale}" viewBox="0 0 ${width} ${height}">` +
+      `<foreignObject x="0" y="0" width="${width}" height="${height}">${markup}</foreignObject></svg>`;
+    const image = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const context = canvas.getContext('2d', { alpha: false });
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  async function renderTextQuestionPages(questions, onProgress) {
+    const { host, shadow } = createStagingHost();
+    const blocks = [createTitleBlock()].concat(questions.map(createQuestionBlock));
+    let missingImages = 0;
+
+    try {
+      blocks.forEach((block) => shadow.appendChild(block));
+
+      for (let index = 0; index < blocks.length; index += 1) {
+        onProgress(`Preparing question ${Math.max(1, index)} / ${questions.length}...`);
+        missingImages += await inlineBlockImages(blocks[index]);
+      }
+
+      const heights = blocks.map((block) => Math.ceil(block.getBoundingClientRect().height));
+      const contentHeight = TEXT_PAGE.heightPx - TEXT_PAGE.marginPx * 2 - TEXT_PAGE.footerPx;
+      const layout = core.paginateBlocks(
+        heights.map((height, index) => ({
+          height,
+          keepWithNext: index === 0 || questions[index - 1].isGroup,
+        })),
+        contentHeight
+      );
+      const canvases = [];
+
+      for (let index = 0; index < blocks.length; index += 1) {
+        onProgress(`Rendering question ${Math.max(1, index)} / ${questions.length}...`);
+        canvases.push(await renderBlockToCanvas(blocks[index], heights[index]));
+      }
+
+      const scale = TEXT_PAGE.scale;
+      const pages = layout.map((slices, pageIndex) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = TEXT_PAGE.widthPx * scale;
+        canvas.height = TEXT_PAGE.heightPx * scale;
+        const context = canvas.getContext('2d', { alpha: false });
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+
+        slices.forEach((slice) => {
+          const source = canvases[slice.index];
+          context.drawImage(
+            source,
+            0,
+            slice.srcY * scale,
+            source.width,
+            slice.height * scale,
+            TEXT_PAGE.marginPx * scale,
+            (TEXT_PAGE.marginPx + slice.destY) * scale,
+            source.width,
+            slice.height * scale
+          );
+        });
+
+        context.fillStyle = '#666666';
+        context.font = `${11 * scale}px "Segoe UI", Arial, sans-serif`;
+        context.textAlign = 'center';
+        context.fillText(
+          `Page ${pageIndex + 1} of ${layout.length}`,
+          canvas.width / 2,
+          (TEXT_PAGE.heightPx - TEXT_PAGE.marginPx / 2) * scale
+        );
+
+        const bytes = dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.9));
+        const page = {
+          bytes,
+          width: canvas.width,
+          height: canvas.height,
+          pageWidth: TEXT_PAGE.widthPt,
+          pageHeight: TEXT_PAGE.heightPt,
+        };
+        canvas.width = 0;
+        canvas.height = 0;
+        return page;
+      });
+
+      canvases.forEach((canvas) => {
+        canvas.width = 0;
+        canvas.height = 0;
+      });
+
+      return { pages, missingImages };
+    } finally {
+      host.remove();
+    }
+  }
+
   function setBusy(root, isBusy) {
     root.querySelectorAll('button').forEach((button) => {
       button.disabled = isBusy;
@@ -419,18 +738,25 @@
     statusHoldUntil = Date.now() + 120000;
 
     try {
-      const pages = [];
+      let pages = [];
+      let note = '';
 
-      for (let index = 0; index < state.images.length; index += 1) {
-        setStatus(root, `Rendering question image ${index + 1} / ${state.images.length}...`, 'idle');
-        pages.push(await renderQuestionImage(state.images[index]));
+      if (state.mode === 'text') {
+        const result = await renderTextQuestionPages(state.questions, (message) => setStatus(root, message, 'idle'));
+        pages = result.pages;
+        note = result.missingImages ? ` (${result.missingImages} image(s) could not be loaded)` : '';
+      } else {
+        for (let index = 0; index < state.images.length; index += 1) {
+          setStatus(root, `Rendering question image ${index + 1} / ${state.images.length}...`, 'idle');
+          pages.push(await renderQuestionImage(state.images[index]));
+        }
       }
 
       setStatus(root, 'Building question paper PDF...', 'idle');
       const bytes = core.createPdfFromJpegs(pages);
       downloadBytes(bytes, state.filename);
       statusHoldUntil = Date.now() + 8000;
-      setStatus(root, `Saved question paper as ${state.filename}`, 'ok');
+      setStatus(root, `Saved question paper as ${state.filename}${note}`, note ? 'warn' : 'ok');
       return { ok: true, filename: state.filename };
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
@@ -476,7 +802,7 @@
     if (originalState.ok && annotatedState.ok && questionState.ok) {
       originalButton.title = originalState.filename;
       annotatedButton.title = annotatedState.filename;
-      setStatus(root, `Original, annotated, and question paper PDFs are ready. ${questionState.images.length} question images found.`, 'ok');
+      setStatus(root, `Original, annotated, and question paper PDFs are ready. ${questionState.summary}.`, 'ok');
       return;
     }
 

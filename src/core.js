@@ -194,6 +194,96 @@
     };
   }
 
+  function getLabelDepth(label) {
+    const parts = String(label || '')
+      .trim()
+      .split('.')
+      .filter(Boolean);
+
+    return Math.max(0, parts.length - 1);
+  }
+
+  function normalizeBlock(block) {
+    if (typeof block === 'number') {
+      return { height: block, keepWithNext: false };
+    }
+
+    return {
+      height: Number((block && block.height) || 0),
+      keepWithNext: Boolean(block && block.keepWithNext),
+    };
+  }
+
+  // Packs measured blocks onto fixed-height pages. Blocks that fit are never split;
+  // a block taller than a page is sliced across as many pages as it needs.
+  // Returns pages as arrays of { index, srcY, height, destY }.
+  function paginateBlocks(blocks, pageHeight) {
+    const items = Array.from(blocks || []).map(normalizeBlock);
+    const pages = [];
+    let page = [];
+    let y = 0;
+
+    if (!(pageHeight > 0)) {
+      throw new Error('pageHeight must be positive.');
+    }
+
+    function newPage() {
+      if (page.length) {
+        pages.push(page);
+      }
+      page = [];
+      y = 0;
+    }
+
+    items.forEach((item, index) => {
+      const height = Math.max(0, Math.ceil(item.height));
+
+      if (height === 0) {
+        return;
+      }
+
+      if (height <= pageHeight) {
+        const next = items[index + 1];
+        const nextHeight = next ? Math.ceil(next.height) : 0;
+        const keepNeeds = item.keepWithNext && next && nextHeight <= pageHeight ? height + nextHeight : height;
+
+        if (y > 0 && y + Math.min(keepNeeds, pageHeight) > pageHeight) {
+          newPage();
+        }
+
+        page.push({ index, srcY: 0, height, destY: y });
+        y += height;
+        return;
+      }
+
+      if (y > 0 && pageHeight - y < pageHeight * 0.25) {
+        newPage();
+      }
+
+      let srcY = 0;
+
+      while (srcY < height) {
+        const take = Math.min(pageHeight - y, height - srcY);
+        page.push({ index, srcY, height: take, destY: y });
+        srcY += take;
+        y += take;
+
+        if (srcY < height) {
+          newPage();
+        }
+      }
+    });
+
+    newPage();
+    return pages;
+  }
+
+  function formatPdfNumber(value) {
+    return Number(value)
+      .toFixed(2)
+      .replace(/\.?0+$/, '');
+  }
+
   function asciiBytes(value) {
     const bytes = new Uint8Array(value.length);
 
@@ -253,12 +343,14 @@
       const contentId = pageId + 2;
       const width = Math.max(1, Math.round(image.width));
       const height = Math.max(1, Math.round(image.height));
+      const pageWidth = formatPdfNumber(image.pageWidth > 0 ? image.pageWidth : width);
+      const pageHeight = formatPdfNumber(image.pageHeight > 0 ? image.pageHeight : height);
       const imageName = `Im${index + 1}`;
       const imageBytes = image.bytes instanceof Uint8Array ? image.bytes : new Uint8Array(image.bytes);
-      const content = `q\n${width} 0 0 ${height} 0 0 cm\n/${imageName} Do\nQ\n`;
+      const content = `q\n${pageWidth} 0 0 ${pageHeight} 0 0 cm\n/${imageName} Do\nQ\n`;
 
       addObject(pageId, [
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /${imageName} ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /XObject << /${imageName} ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>`,
       ]);
       addObject(imageId, [
         `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${imageBytes.length} >>\nstream\n`,
@@ -292,7 +384,9 @@
     createPdfFromJpegs,
     extractTestId,
     extractSubjectCode,
+    getLabelDepth,
     isLikelyQuestionImage,
+    paginateBlocks,
     isLikelyCodeTantraPdf,
     cleanResultTitle,
     sanitizePart,

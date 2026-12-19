@@ -31,7 +31,7 @@ function isAllowedQuestionImageUrl(url) {
 
     return (
       parsed.hostname.toLowerCase() === 'ct-public-bucket.s3.ap-south-1.amazonaws.com' &&
-      parsed.pathname.startsWith('/q/') &&
+      (parsed.pathname.startsWith('/q/') || parsed.pathname.startsWith('/dmi/')) &&
       /\.(?:png|jpe?g|webp)$/i.test(parsed.pathname)
     );
   } catch (_error) {
