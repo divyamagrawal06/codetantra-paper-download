@@ -2,6 +2,7 @@
   const core = globalThis.CodeTantraPdfCore;
   const ROOT_ID = 'codetantra-pdf-downloader-root';
   const STYLE_ID = 'codetantra-pdf-downloader-style';
+  const RUBRICS_SELECTOR = '[id^="rubricsModal-"]';
   const PAGE_MESSAGE_IN = 'CT_PDF_EXTENSION';
   const PAGE_MESSAGE_OUT = 'CT_PDF_PAGE_EXPORTER';
   let statusTimer = 0;
@@ -86,11 +87,13 @@
       return {
         qno: button.dataset.qno || '',
         images: target
-          ? Array.from(target.querySelectorAll('img')).map((image) => ({
-              src: image.currentSrc || image.src,
-              width: image.naturalWidth || image.width,
-              height: image.naturalHeight || image.height,
-            }))
+          ? Array.from(target.querySelectorAll('img'))
+              .filter((image) => !image.closest(RUBRICS_SELECTOR))
+              .map((image) => ({
+                src: image.currentSrc || image.src,
+                width: image.naturalWidth || image.width,
+                height: image.naturalHeight || image.height,
+              }))
           : [],
       };
     });
@@ -113,7 +116,7 @@
   function hasQuestionContent(questionText) {
     return Boolean(
       questionText &&
-        (questionText.textContent.replace(/[\s​﻿]+/g, '').length > 0 ||
+        (questionText.textContent.replace(/[\s\u200b\ufeff]+/g, '').length > 0 ||
           questionText.querySelector('img, math, table, svg'))
     );
   }
@@ -142,12 +145,42 @@
       .filter(Boolean);
   }
 
+  // Some questions have a "Show marks break down" table in their header. Its criteria
+  // column is the evaluator's key; the marks and comments columns are the student's own
+  // result, so they are left out.
+  function getAnswerKey() {
+    return Array.from(document.querySelectorAll('.viewAnswerBtn'))
+      .map((button) => {
+        const header = button.closest('.card-header');
+        const table = header ? header.querySelector(`${RUBRICS_SELECTOR} table`) : null;
+
+        if (!table) {
+          return null;
+        }
+
+        const headings = Array.from(table.querySelectorAll('thead th'));
+        const criteriaIndex = headings.findIndex((heading) => /criteria/i.test(heading.textContent));
+        const cells = Array.from(table.querySelectorAll(':scope > tbody > tr'))
+          .map((row) => row.children[criteriaIndex >= 0 ? criteriaIndex : 1])
+          .filter(hasQuestionContent);
+
+        if (cells.length === 0) {
+          return null;
+        }
+
+        return { label: getQuestionHeaderLabel(button) || button.dataset.qno || '', cells };
+      })
+      .filter(Boolean);
+  }
+
   function getQuestionPaperState() {
     const filename = core.buildQuestionPaperFilename({
       pageUrl: location.href,
       title: getResultTitle(),
     });
     const questions = getTextQuestions();
+    const answerKey = getAnswerKey();
+    const keySummary = answerKey.length ? `, with an answer key for ${answerKey.length}` : '';
 
     // Papers made only of question images keep the original one-image-per-page export.
     if (questions.some((question) => hasReadableText(question.node))) {
@@ -155,8 +188,9 @@
         ok: true,
         mode: 'text',
         questions,
+        answerKey,
         filename,
-        summary: `${questions.length} questions found`,
+        summary: `${questions.length} questions found${keySummary}`,
       };
     }
 
@@ -173,8 +207,9 @@
       ok: true,
       mode: 'images',
       images,
+      answerKey,
       filename,
-      summary: `${images.length} question images found`,
+      summary: `${images.length} question images found${keySummary}`,
     };
   }
 
@@ -484,6 +519,40 @@
     return block;
   }
 
+  function createAnswerKeyTitleBlock() {
+    const block = createPaperBlock('ctq-title-block');
+    const title = document.createElement('div');
+    const subtitle = document.createElement('div');
+
+    block.style.paddingBottom = '18px';
+    title.className = 'ctq-title';
+    title.textContent = 'Suggested Answer Key';
+    subtitle.className = 'ctq-subtitle';
+    subtitle.textContent = "From the evaluator's marks breakdown on CodeTantra. Questions without one are not listed.";
+    title.appendChild(subtitle);
+    block.appendChild(title);
+    return block;
+  }
+
+  // Built only at download time: the ready-state poll just needs to know which cells exist.
+  function createAnswerBlock(answer) {
+    const node = document.createElement('div');
+
+    if (answer.cells.length === 1) {
+      node.innerHTML = answer.cells[0].innerHTML;
+    } else {
+      const list = document.createElement('ul');
+      answer.cells.forEach((cell) => {
+        const item = document.createElement('li');
+        item.innerHTML = cell.innerHTML;
+        list.appendChild(item);
+      });
+      node.appendChild(list);
+    }
+
+    return createQuestionBlock({ label: answer.label, node });
+  }
+
   function createQuestionBlock(question) {
     const block = createPaperBlock('ctq-question-block');
     const row = document.createElement('div');
@@ -576,16 +645,28 @@
     return canvas;
   }
 
-  async function renderTextQuestionPages(questions, onProgress) {
+  async function renderPaperPages(questions, answerKey, onProgress) {
     const { host, shadow } = createStagingHost();
-    const blocks = [createTitleBlock()].concat(questions.map(createQuestionBlock));
+    const entries = [];
+
+    if (questions.length) {
+      entries.push({ block: createTitleBlock(), keepWithNext: true });
+      questions.forEach((question) => entries.push({ block: createQuestionBlock(question), keepWithNext: question.isGroup }));
+    }
+
+    if (answerKey.length) {
+      entries.push({ block: createAnswerKeyTitleBlock(), keepWithNext: true, pageBreakBefore: true });
+      answerKey.forEach((answer) => entries.push({ block: createAnswerBlock(answer), keepWithNext: false }));
+    }
+
+    const blocks = entries.map((entry) => entry.block);
     let missingImages = 0;
 
     try {
       blocks.forEach((block) => shadow.appendChild(block));
 
       for (let index = 0; index < blocks.length; index += 1) {
-        onProgress(`Preparing question ${Math.max(1, index)} / ${questions.length}...`);
+        onProgress(`Preparing section ${index + 1} / ${blocks.length}...`);
         missingImages += await inlineBlockImages(blocks[index]);
       }
 
@@ -594,14 +675,15 @@
       const layout = core.paginateBlocks(
         heights.map((height, index) => ({
           height,
-          keepWithNext: index === 0 || questions[index - 1].isGroup,
+          keepWithNext: entries[index].keepWithNext,
+          pageBreakBefore: entries[index].pageBreakBefore,
         })),
         contentHeight
       );
       const canvases = [];
 
       for (let index = 0; index < blocks.length; index += 1) {
-        onProgress(`Rendering question ${Math.max(1, index)} / ${questions.length}...`);
+        onProgress(`Rendering section ${index + 1} / ${blocks.length}...`);
         canvases.push(await renderBlockToCanvas(blocks[index], heights[index]));
       }
 
@@ -738,13 +820,12 @@
     statusHoldUntil = Date.now() + 120000;
 
     try {
-      let pages = [];
+      const pages = [];
+      let questions = [];
       let note = '';
 
       if (state.mode === 'text') {
-        const result = await renderTextQuestionPages(state.questions, (message) => setStatus(root, message, 'idle'));
-        pages = result.pages;
-        note = result.missingImages ? ` (${result.missingImages} image(s) could not be loaded)` : '';
+        questions = state.questions;
       } else {
         for (let index = 0; index < state.images.length; index += 1) {
           setStatus(root, `Rendering question image ${index + 1} / ${state.images.length}...`, 'idle');
@@ -752,11 +833,17 @@
         }
       }
 
+      if (questions.length || state.answerKey.length) {
+        const result = await renderPaperPages(questions, state.answerKey, (message) => setStatus(root, message, 'idle'));
+        pages.push(...result.pages);
+        note = result.missingImages ? ` (${result.missingImages} image(s) could not be loaded)` : '';
+      }
+
       setStatus(root, 'Building question paper PDF...', 'idle');
       const bytes = core.createPdfFromJpegs(pages);
       downloadBytes(bytes, state.filename);
       statusHoldUntil = Date.now() + 8000;
-      setStatus(root, `Saved question paper as ${state.filename}${note}`, note ? 'warn' : 'ok');
+      setStatus(root, `Saved question paper${state.answerKey.length ? ' and suggested answer key' : ''} as ${state.filename}${note}`, note ? 'warn' : 'ok');
       return { ok: true, filename: state.filename };
     } catch (error) {
       const message = error && error.message ? error.message : String(error);

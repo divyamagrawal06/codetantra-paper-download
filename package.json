@@ -1,6 +1,6 @@
 {
   "name": "codetantra-answer-pdf-extension",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "author": "Divyam Agrawal",
   "description": "Chrome extension that downloads the visible CodeTantra answer script PDF.",

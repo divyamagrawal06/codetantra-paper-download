@@ -205,12 +205,13 @@
 
   function normalizeBlock(block) {
     if (typeof block === 'number') {
-      return { height: block, keepWithNext: false };
+      return { height: block, keepWithNext: false, pageBreakBefore: false };
     }
 
     return {
       height: Number((block && block.height) || 0),
       keepWithNext: Boolean(block && block.keepWithNext),
+      pageBreakBefore: Boolean(block && block.pageBreakBefore),
     };
   }
 
@@ -237,6 +238,10 @@
 
     items.forEach((item, index) => {
       const height = Math.max(0, Math.ceil(item.height));
+
+      if (item.pageBreakBefore) {
+        newPage();
+      }
 
       if (height === 0) {
         return;
